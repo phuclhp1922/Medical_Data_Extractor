@@ -1,9 +1,14 @@
-"""Does the editor agree with itself? Two counts over repeated reviews of one unchanged draft.
+"""Do the judges agree with themselves? Counts over repeated answers to one unchanged question.
 
-Phase 2 step 3 (PLAN.md; D35). ``curator.selfcheck`` shows the editor each chosen draft several
-times, and ``curator.selfcheck.load_check`` reads the reviews back, one record per review. The
-draft never changes between its reviews, so any difference between them is the editor's own:
-noise, not a reaction to a rewrite.
+``curator.selfcheck`` asks a judge the same question several times, and
+``curator.selfcheck.load_check`` reads the answers back, one record per answer. The question never
+changes between answers, so any difference between them is the judge's own: noise, not a
+reaction to a rewrite.
+
+- Phase 2 step 3, the editor (D35): ``clean_counts`` and ``section_counts``, over repeated
+  reviews of one draft.
+- Phase 2 step 4, the grader (D36): ``score_counts`` and ``gate_counts``, over repeated gradings
+  of one case report.
 """
 
 from curator.schemas import ChecklistSection

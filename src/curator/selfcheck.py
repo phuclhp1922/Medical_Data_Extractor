@@ -1,27 +1,31 @@
-r"""Phase 2 step 3: show the editor the same saved draft several times, and keep every verdict.
+r"""Phase 2 steps 3 and 4: ask a judge the same question several times, and keep every answer.
 
 In step 2 the editor changed its mind from one review to the next, but the draft changed too.
-Here it does not. Each chosen draft goes back to the editor ``repeats`` times, built exactly as
-the run built it: ``review_case`` sees the source, the figures and the newest draft, never an
-earlier verdict. Any difference between the verdicts is the editor's own (D35).
+Here nothing changes. Step 3 sends each chosen draft back to the editor ``repeats`` times, built
+exactly as the run built it: ``review_case`` sees the source, the figures and the newest draft,
+never an earlier verdict (D35). Step 4 (``--grader``) does the same for the grader: each case
+report goes to ``grade_case`` ``repeats`` times (D36). Any difference between the answers is the
+judge's own.
 
 From the repo root, in cmd::
 
     .venv\Scripts\python.exe -m curator.selfcheck batch-20261026T090213Z --dry-run    free
-    .venv\Scripts\python.exe -m curator.selfcheck batch-20261026T090213Z              new check
-    .venv\Scripts\python.exe -m curator.selfcheck --resume selfcheck-20261127T090000Z  resume
+    .venv\Scripts\python.exe -m curator.selfcheck batch-20261026T090213Z              the editor
+    .venv\Scripts\python.exe -m curator.selfcheck batch-20261026T090213Z --grader     the grader
+    .venv\Scripts\python.exe -m curator.selfcheck --resume selfcheck-editor-20261127T090000Z
 
-**Costs money.** One editor call per review. The header prints the total before anything is sent.
+**Costs money.** One call per answer. The header prints the total before anything is sent.
 
-A check is a folder, ``runs/selfcheck-<UTC time>/``. It holds ``check.json`` (the batch it reads,
-the drafts chosen and the number of repeats, fixed when the check is created) and one record per
-review, ``<source>.d<draft>.r<repeat>.json``. The batch itself is only read, never written to.
-The rules are a batch's (D29):
+A check is a folder, ``runs/selfcheck-<judge>-<UTC time>/``. It holds ``check.json`` (the judge,
+the batch it reads, what is asked and how many times, fixed when the check is created) and one
+record per answer: ``<source>.d<draft>.r<repeat>.json`` for the editor, ``<source>.grade.r<repeat>
+.json`` for the grader. The batch itself is only read, never written to. The rules are a batch's
+(D29):
 
 - Every error is recorded, and the check carries on. Ctrl+C stops it.
-- Resume skips finished reviews and retries errored ones.
-- Nothing runs unless the settings and prompts match the batch's ``batch.json``, so every review
-  runs under the setup that produced the draft.
+- Resume skips finished answers and retries errored ones.
+- Nothing runs unless the settings and prompts match the batch's ``batch.json``, so every answer
+  comes from the setup that produced the batch.
 """
 
 import argparse
@@ -36,7 +40,7 @@ from dotenv import load_dotenv
 from langgraph.runtime import Runtime
 
 from curator.config import Configuration
-from curator.nodes import load_case, review_case
+from curator.nodes import grade_case, load_case, review_case
 from curator.records import (
     DEFAULT_RUNS_DIR,
     MANIFEST_NAME,
@@ -57,8 +61,18 @@ from curator.schemas import Draft
 #: A check's own description, written once when the check folder is created.
 CHECK_MANIFEST_NAME = "check.json"
 
-#: Reviews per draft unless told otherwise (PLAN.md, Phase 2 step 3).
+#: Answers per target unless told otherwise (PLAN.md, Phase 2 steps 3 and 4).
 DEFAULT_REPEATS = 5
+
+#: The two judges a check can ask. The editor reviews drafts; the grader grades case reports.
+EDITOR, GRADER = "editor", "grader"
+
+
+def _in_case_order(targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    # Case-number order, as a batch runs them: as text, "10---" would sort before "2---".
+    return sorted(
+        targets, key=lambda target: (case_number(target["source"]) or 0, target["source"])
+    )
 
 
 def last_drafts(records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -67,26 +81,33 @@ def last_drafts(records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     That is the draft whose verdict ended the case: the one it passed on, or the one still
     flagged when the cap stopped it. Error records and cases stopped at grading have none.
     """
-    targets = [
+    return _in_case_order([
         {"source": record["source"], "draft": len(record["drafts"]) - 1}
         for record in records
         if "error" not in record and record["drafts"]
-    ]
-    # Case-number order, as a batch runs them: as text, "10---" would sort before "2---".
-    return sorted(
-        targets, key=lambda target: (case_number(target["source"]) or 0, target["source"])
-    )
+    ])
 
 
-def review_name(source: str, draft: int, repeat: int) -> str:
-    """The file stem of one review: ``<source>.d<draft>.r<repeat>``."""
-    return f"{source}.d{draft}.r{repeat}"
+def graded_cases(records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Every case the batch graded, as ``{"source", "draft": None}`` (D36).
+
+    That includes cases stopped at grading: they were graded too. Error records were not.
+    """
+    return _in_case_order([
+        {"source": record["source"], "draft": None} for record in records if "error" not in record
+    ])
+
+
+def review_name(source: str, draft: int | None, repeat: int) -> str:
+    """The file stem of one answer: ``<source>.d<draft>.r<repeat>``, or ``.grade.r<repeat>``."""
+    return f"{source}.grade.r{repeat}" if draft is None else f"{source}.d{draft}.r{repeat}"
 
 
 def write_check_manifest(
     check_dir: Path,
     cfg: Configuration,
     *,
+    judge: str,
     batch: str,
     targets: list[dict[str, Any]],
     repeats: int,
@@ -101,6 +122,7 @@ def write_check_manifest(
     manifest = {
         "schema_version": RECORD_SCHEMA_VERSION,
         "check": check_dir.name,
+        "judge": judge,
         "batch": batch,
         "created_at": created_at.isoformat(),
         "repeats": repeats,
@@ -122,18 +144,18 @@ def _review_files(check_dir: Path) -> list[Path]:
 
 
 def finished_reviews(check_dir: Path) -> set[str]:
-    """The review names that already have a finished record in this check."""
+    """The answer names that already have a finished record in this check."""
     return {path.stem for path in _review_files(check_dir) if ".error." not in path.name}
 
 
 def load_check(check_dir: Path) -> list[dict[str, Any]]:
-    """Read a check back as one record per review attempted, as ``load_batch`` does for cases.
+    """Read a check back as one record per answer attempted, as ``load_batch`` does for cases.
 
-    A review with a finished record is represented by it. One with only error records is
+    An answer with a finished record is represented by it. One with only error records is
     represented by its latest. Ordered by source, then draft, then repeat.
     """
-    finished: dict[tuple[str, int, int], dict[str, Any]] = {}
-    latest_error: dict[tuple[str, int, int], dict[str, Any]] = {}
+    finished: dict[tuple, dict[str, Any]] = {}
+    latest_error: dict[tuple, dict[str, Any]] = {}
     for path in _review_files(check_dir):
         record = json.loads(path.read_text(encoding="utf-8"))
         key = (record["source"], record["draft"], record["repeat"])
@@ -146,6 +168,24 @@ def load_check(check_dir: Path) -> list[dict[str, Any]]:
     return [chosen[key] for key in sorted(chosen)]
 
 
+def _verdict_fields(out: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
+    """What an editor answer adds to its record, and a one-line summary for the log."""
+    verdict = out["verdicts"][0]
+    return {"verdict": verdict.model_dump(mode="json")}, f"{len(verdict.concerns)} concern(s)"
+
+
+def _grading_fields(out: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
+    """What a grader answer adds to its record, and a one-line summary for the log."""
+    grading = out["grading"]
+    scores = [
+        grading.case_presentation_score,
+        grading.integrative_reasoning_score,
+        grading.transparency_score,
+        grading.images_usefulness_score,
+    ]
+    return {"grading": grading.model_dump(mode="json")}, f"scores {scores}"
+
+
 def run_check(
     check_dir: Path,
     batch_dir: Path,
@@ -153,24 +193,27 @@ def run_check(
     *,
     load: Callable[..., dict] = load_case,
     review: Callable[..., dict] = review_case,
+    grade: Callable[..., dict] = grade_case,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     log: Callable[[str], None] = print,
 ) -> list[Path]:
-    """Review every target in ``check.json`` its number of times, writing one record per review.
+    """Ask the check's judge about every target its number of times, one record per answer.
 
     Args:
         check_dir (Path): An existing check folder (``write_check_manifest`` creates one).
-        batch_dir (Path): The batch the drafts come from.
-        cfg (Configuration): Passed to the editor as its context.
+        batch_dir (Path): The batch the drafts and cases come from.
+        cfg (Configuration): Passed to the judge as its context.
         load: The node that reads a case off disk. Replaceable, so a test needs no corpus.
-        review: The node that reviews a draft. Replaceable, so a test needs no network.
+        review: The editor's node. Replaceable, so a test needs no network.
+        grade: The grader's node. Replaceable, so a test needs no network.
         now (Callable[[], datetime]): The clock.
         log (Callable[[str], None]): Where the one-line progress reports go.
 
     Returns:
-        list[Path]: The records written by this call, in order. Skipped reviews add none.
+        list[Path]: The records written by this call, in order. Skipped answers add none.
     """
     manifest = read_check_manifest(check_dir)
+    judge = manifest["judge"]
     drafts_by_source = {record["source"]: record.get("drafts") for record in load_batch(batch_dir)}
     done = finished_reviews(check_dir)
     runtime = Runtime(context=cfg)
@@ -179,8 +222,10 @@ def run_check(
     count = 0
     for target in manifest["targets"]:
         source, draft_index = target["source"], target["draft"]
-        draft = Draft.model_validate(drafts_by_source[source][draft_index])
-        case: dict | None = None  # read once per draft, on its first review that runs
+        draft = None
+        if judge == EDITOR:
+            draft = Draft.model_validate(drafts_by_source[source][draft_index])
+        case: dict | None = None  # read once per target, on its first answer that runs
         for repeat in range(manifest["repeats"]):
             count += 1
             name = review_name(source, draft_index, repeat)
@@ -193,6 +238,7 @@ def run_check(
             about = {
                 "schema_version": RECORD_SCHEMA_VERSION,
                 "check": check_dir.name,
+                "judge": judge,
                 "batch": batch_dir.name,
                 "source": source,
                 "draft": draft_index,
@@ -201,7 +247,12 @@ def run_check(
             try:
                 if case is None:
                     case = load({"source": source}, runtime)
-                out = review({"source": source, **case, "drafts": [draft]}, runtime)
+                if judge == EDITOR:
+                    fields, summary = _verdict_fields(
+                        review({"source": source, **case, "drafts": [draft]}, runtime)
+                    )
+                else:
+                    fields, summary = _grading_fields(grade({"source": source, **case}, runtime))
             except Exception as error:  # D29: record every error, and carry on
                 finished_at = now()
                 record = {**about, "error": _error_details(error)}
@@ -209,14 +260,9 @@ def run_check(
                 log(f"{prefix}  errored  {type(error).__name__}: {error}")
             else:
                 finished_at = now()
-                verdict = out["verdicts"][0]
-                record = {
-                    **about,
-                    "verdict": verdict.model_dump(mode="json"),
-                    "usage": [call.model_dump(mode="json") for call in out["usage"]],
-                }
+                record = {**about, **fields}
                 file_name = f"{name}.json"
-                log(f"{prefix}  {len(verdict.concerns)} concern(s)")
+                log(f"{prefix}  {summary}")
             record.update(
                 {
                     **_timing(started_at, finished_at),
@@ -243,15 +289,20 @@ def _folder(name: str, runs_dir: Path) -> Path:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m curator.selfcheck",
-        description="Review saved drafts again, several times each. Costs money: one editor "
-        "call per review.",
+        description="Ask a judge the same question several times. Costs money: one call per "
+        "answer.",
     )
-    parser.add_argument("batch", nargs="?", help="start a new check on this batch's drafts")
+    parser.add_argument("batch", nargs="?", help="start a new check on this batch")
+    parser.add_argument(
+        "--grader",
+        action="store_true",
+        help="check the grader on the batch's case reports (step 4), not the editor (step 3)",
+    )
     parser.add_argument("--resume", metavar="CHECK", help="resume this check instead")
     parser.add_argument(
         "--repeats",
         type=int,
-        help=f"reviews per draft, new checks only (default {DEFAULT_REPEATS})",
+        help=f"answers per target, new checks only (default {DEFAULT_REPEATS})",
     )
     parser.add_argument(
         "--dry-run", action="store_true", help="print what would run and exit; costs nothing"
@@ -264,23 +315,47 @@ def _parser() -> argparse.ArgumentParser:
 
 def _plan(
     args: argparse.Namespace, parser: argparse.ArgumentParser
-) -> tuple[Path | None, Path, list[dict[str, Any]], int]:
-    """The check folder (``None`` for a new check), its batch, its drafts and its repeats."""
+) -> tuple[Path | None, str, Path, list[dict[str, Any]], int]:
+    """The check folder (``None`` for a new check), its judge, batch, targets and repeats."""
     if args.resume:
         check_dir = _folder(args.resume, args.runs_dir)
         if not (check_dir / CHECK_MANIFEST_NAME).is_file():
             parser.error(f"no check at {check_dir} (no {CHECK_MANIFEST_NAME})")
         manifest = read_check_manifest(check_dir)
+        judge = manifest["judge"]
         batch_dir = _folder(manifest["batch"], args.runs_dir)
         targets, repeats = manifest["targets"], manifest["repeats"]
     else:
         check_dir = None
+        judge = GRADER if args.grader else EDITOR
         batch_dir = _folder(args.batch, args.runs_dir)
-        targets = last_drafts(load_batch(batch_dir)) if batch_dir.is_dir() else []
+        records = load_batch(batch_dir) if batch_dir.is_dir() else []
+        targets = graded_cases(records) if judge == GRADER else last_drafts(records)
         repeats = args.repeats or DEFAULT_REPEATS
     if not (batch_dir / MANIFEST_NAME).is_file():
         parser.error(f"no batch at {batch_dir} (no {MANIFEST_NAME})")
-    return check_dir, batch_dir, targets, repeats
+    return check_dir, judge, batch_dir, targets, repeats
+
+
+def _print_plan(
+    cfg: Configuration, check_dir: Path | None, judge: str, batch_dir: Path,
+    targets: list[dict[str, Any]], repeats: int,
+) -> None:
+    already = len(finished_reviews(check_dir)) if check_dir else 0
+    print(f"check   {check_dir if check_dir else '(new)'}")
+    print(f"batch   {batch_dir}")
+    if judge == EDITOR:
+        print(f"editor  {cfg.judge_model} (t={cfg.judge_temperature}) "
+              f"base_url={cfg.judge_base_url}")
+    else:
+        print(f"grader  {cfg.curator_model} (t={cfg.temperature})")
+    what = "drafts" if judge == EDITOR else "cases"
+    print(f"{what:<7} {len(targets)} x {repeats} = {len(targets) * repeats} {judge} calls"
+          f" (already finished: {already})")
+    for target in targets:
+        detail = "" if target["draft"] is None else f"  draft {target['draft']}"
+        print(f"  {target['source']}{detail}")
+    print()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -289,8 +364,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if bool(args.batch) == bool(args.resume):
         parser.error("name a batch to start a check, or --resume a check; not both")
-    if args.resume and args.repeats is not None:
-        parser.error("--repeats is fixed when a check starts; a resume keeps it")
+    if args.resume and (args.repeats is not None or args.grader):
+        parser.error("a resume keeps the check's judge and repeats; give neither")
     if args.repeats is not None and args.repeats < 1:
         parser.error("--repeats must be at least 1")
 
@@ -300,10 +375,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     load_dotenv()
     cfg = Configuration.from_env()
-    check_dir, batch_dir, targets, repeats = _plan(args, parser)
+    check_dir, judge, batch_dir, targets, repeats = _plan(args, parser)
 
-    # The draft was written and judged under the batch's settings; a review under any others
-    # would measure a different editor.
+    # The batch's answers came from its settings; answers under any others would measure a
+    # different judge.
     differences = check_manifest(batch_dir, cfg)
     if differences:
         print(f"Refusing: {batch_dir.name} was run under different settings.")
@@ -312,29 +387,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("Restore the settings the batch was run with.")
         return 2
 
-    already = len(finished_reviews(check_dir)) if check_dir else 0
-    total = len(targets) * repeats
-    print(f"check   {check_dir if check_dir else '(new)'}")
-    print(f"batch   {batch_dir}")
-    print(f"editor  {cfg.judge_model} (t={cfg.judge_temperature}) base_url={cfg.judge_base_url}")
-    print(f"drafts  {len(targets)} x {repeats} reviews = {total} editor calls"
-          f" (already finished: {already})")
-    for target in targets:
-        print(f"  {target['source']}  draft {target['draft']}")
-    print()
+    _print_plan(cfg, check_dir, judge, batch_dir, targets, repeats)
     if args.dry_run:
         print("dry run: nothing sent")
         return 0
     if not targets:
-        print("nothing to review")
+        print("nothing to ask")
         return 0
 
     if check_dir is None:
         created_at = datetime.now(UTC)
-        check_dir = args.runs_dir / f"selfcheck-{created_at:%Y%m%dT%H%M%SZ}"
+        check_dir = args.runs_dir / f"selfcheck-{judge}-{created_at:%Y%m%dT%H%M%SZ}"
         write_check_manifest(
-            check_dir, cfg, batch=batch_dir.name, targets=targets, repeats=repeats,
-            created_at=created_at,
+            check_dir, cfg, judge=judge, batch=batch_dir.name, targets=targets,
+            repeats=repeats, created_at=created_at,
         )
     run_check(check_dir, batch_dir, cfg)
     print(f"\nrecords in {check_dir}")

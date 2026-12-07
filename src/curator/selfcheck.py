@@ -15,6 +15,7 @@ From the repo root, in cmd::
     .venv\Scripts\python.exe -m curator.selfcheck --resume selfcheck-editor-20261127T090000Z
 
 **Costs money.** One call per answer. The header prints the total before anything is sent.
+Reading a check back is free: ``python -m curator.eval.report selfcheck-<judge>-<time>``.
 
 A check is a folder, ``runs/selfcheck-<judge>-<UTC time>/``. It holds ``check.json`` (the judge,
 the batch it reads, what is asked and how many times, fixed when the check is created) and one

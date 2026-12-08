@@ -33,7 +33,7 @@ from curator.eval.consistency import (
 )
 from curator.eval.convergence import concern_trend, section_repeats
 from curator.eval.curve import calls_at_cap, retry_budget_curve
-from curator.records import DEFAULT_RUNS_DIR, MANIFEST_NAME, load_batch
+from curator.records import DEFAULT_RUNS_DIR, MANIFEST_NAME, load_batch, summarise_usage
 from curator.run import case_number, format_funnel
 from curator.schemas import ChecklistSection, Grading, Role
 from curator.selfcheck import CHECK_MANIFEST_NAME, EDITOR, load_check, read_check_manifest
@@ -250,26 +250,13 @@ def _batch_grading(record: Mapping[str, Any] | None) -> Grading | None:
     return Grading.model_validate(record["grading"])
 
 
-def format_grader_check(
+def _score_table(
     manifest: Mapping[str, Any], answers: list[dict], batch: Mapping[str, dict]
-) -> str:
-    """Step 4: per case, the values each score was given, and the gate at three bars.
-
-    ``batch`` maps each source to its batch record, for the grading the run itself gave.
-    """
+) -> list[str]:
+    """Step 4's first table: per case and score, the values given, after the batch's own."""
     scores = score_counts(answers)
-    gates = {score: gate_counts(answers, bar(score)) for score in BARS}
-    errors = _errors_by_source(answers)
-    not_case: dict[str, int] = {}
-    for answer in answers:
-        if "error" not in answer and not answer["grading"]["is_case_report"]:
-            not_case[answer["source"]] = not_case.get(answer["source"], 0) + 1
-
     width = 18
     lines = [
-        f"STEP 4  Grader self-consistency: each case report graded {manifest['repeats']} times",
-        _answers_line(manifest, answers),
-        "",
         "  scores, as value x times; [n] is the batch's own grading",
         "  case" + "".join(f"  {heading:<{width}}" for heading in SCORE_HEADINGS),
     ]
@@ -282,9 +269,23 @@ def format_grader_check(
             mark = "[-]" if own is None or not own.is_case_report else f"[{getattr(own, name)}]"
             cells.append(f"{mark} {_tally(tallies.get(name, {}))}")
         lines.append(f"  {case_label(source):>4}" + "".join(f"  {cell:<{width}}" for cell in cells))
+    return lines
 
-    lines += [
-        "",
+
+def _own_mark(own: Grading | None, score: int) -> str:
+    """The batch's own grading at a bar: P, F, or ? when the batch has no grading."""
+    if own is None:
+        return "?"
+    return "P" if bar(score).passes(own) else "F"
+
+
+def _gate_table(
+    manifest: Mapping[str, Any], answers: list[dict], batch: Mapping[str, dict]
+) -> list[str]:
+    """Step 4's second table: per case and bar, pass/fail over the answers, then the splits."""
+    gates = {score: gate_counts(answers, bar(score)) for score in BARS}
+    errors = _errors_by_source(answers)
+    lines = [
         "  gate, as pass/fail over the answers; P or F is the batch's own grading at that bar",
         "  case" + "".join(f"  {'>=' + str(score):<8}" for score in BARS) + "  errored",
     ]
@@ -297,8 +298,7 @@ def format_grader_check(
             counts = gates[score].get(source, {"pass": 0, "fail": 0})
             if counts["pass"] and counts["fail"]:
                 split[score] += 1
-            mark = "?" if own is None else ("P" if bar(score).passes(own) else "F")
-            cells.append(f"{mark} {counts['pass']}/{counts['fail']}")
+            cells.append(f"{_own_mark(own, score)} {counts['pass']}/{counts['fail']}")
         lines.append(
             f"  {case_label(source):>4}" + "".join(f"  {cell:<8}" for cell in cells)
             + f"  {errors.get(source, 0):>7}"
@@ -310,11 +310,39 @@ def format_grader_check(
         + ", ".join(f">={score} {split[score]} of {cases}" for score in BARS),
         "  >=3 is the run's own gate. Every bar also needs both diagnoses and a case report.",
     ]
-    if not_case:
-        lines.append(
-            "  answers saying 'not a case report' (left out of the scores, failed at every bar): "
-            + ", ".join(f"case {case_label(source)} x{n}" for source, n in not_case.items())
-        )
+    return lines
+
+
+def _not_case_lines(answers: list[dict]) -> list[str]:
+    """One line naming the cases some answer called 'not a case report', or none."""
+    not_case: dict[str, int] = {}
+    for answer in answers:
+        if "error" not in answer and not answer["grading"]["is_case_report"]:
+            not_case[answer["source"]] = not_case.get(answer["source"], 0) + 1
+    if not not_case:
+        return []
+    return [
+        "  answers saying 'not a case report' (left out of the scores, failed at every bar): "
+        + ", ".join(f"case {case_label(source)} x{n}" for source, n in not_case.items())
+    ]
+
+
+def format_grader_check(
+    manifest: Mapping[str, Any], answers: list[dict], batch: Mapping[str, dict]
+) -> str:
+    """Step 4: per case, the values each score was given, and the gate at three bars.
+
+    ``batch`` maps each source to its batch record, for the grading the run itself gave.
+    """
+    lines = [
+        f"STEP 4  Grader self-consistency: each case report graded {manifest['repeats']} times",
+        _answers_line(manifest, answers),
+        "",
+        *_score_table(manifest, answers, batch),
+        "",
+        *_gate_table(manifest, answers, batch),
+        *_not_case_lines(answers),
+    ]
     return "\n".join(line.rstrip() for line in lines)
 
 
@@ -328,6 +356,11 @@ def format_check(check_dir: Path, runs_dir: Path) -> str:
         f"CHECK  {check_dir.name}  ({manifest['judge']}, {manifest['repeats']} answer(s) each,"
         f" from {manifest['batch']})"
     )
+    usage = [call for answer in answers for call in answer.get("usage", [])]
+    if usage:
+        header += f"\nTOKENS {summarise_usage(usage)}  (finished answers only)"
+    elif answers:
+        header += "\nTOKENS not recorded: this check predates usage in check records"
     body = (format_editor_check if manifest["judge"] == EDITOR else format_grader_check)(
         manifest, answers, batch
     )

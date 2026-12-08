@@ -12,7 +12,12 @@ From the repo root, in cmd::
     .venv\Scripts\python.exe -m curator.selfcheck batch-20261026T090213Z --dry-run    free
     .venv\Scripts\python.exe -m curator.selfcheck batch-20261026T090213Z              the editor
     .venv\Scripts\python.exe -m curator.selfcheck batch-20261026T090213Z --grader     the grader
+    .venv\Scripts\python.exe -m curator.selfcheck batch-20261026T090213Z --grader --cases 13 16
     .venv\Scripts\python.exe -m curator.selfcheck --resume selfcheck-editor-20261127T090000Z
+
+Without ``--cases`` a check takes every case in the batch at the moment it starts, so a check
+started after the batch has grown includes the cases already checked. ``--cases`` names the ones
+wanted, by number or full name.
 
 **Costs money.** One call per answer. The header prints the total before anything is sent.
 Reading a check back is free: ``python -m curator.eval.report selfcheck-<judge>-<time>``.
@@ -20,8 +25,9 @@ Reading a check back is free: ``python -m curator.eval.report selfcheck-<judge>-
 A check is a folder, ``runs/selfcheck-<judge>-<UTC time>/``. It holds ``check.json`` (the judge,
 the batch it reads, what is asked and how many times, fixed when the check is created) and one
 record per answer: ``<source>.d<draft>.r<repeat>.json`` for the editor, ``<source>.grade.r<repeat>
-.json`` for the grader. The batch itself is only read, never written to. The rules are a batch's
-(D29):
+.json`` for the grader. A finished answer keeps its call's token ``usage``, as a batch record
+does; checks started before 2026-12-08 have none. The batch itself is only read, never written
+to. The rules are a batch's (D29):
 
 - Every error is recorded, and the check carries on. Ctrl+C stops it.
 - Resume skips finished answers and retries errored ones.
@@ -62,7 +68,7 @@ from curator.schemas import Draft
 #: A check's own description, written once when the check folder is created.
 CHECK_MANIFEST_NAME = "check.json"
 
-#: Answers per target unless told otherwise (PLAN.md, Phase 2 steps 3 and 4).
+#: Answers per target unless told otherwise (docs/PLAN.md, Phase 2 steps 3 and 4).
 DEFAULT_REPEATS = 5
 
 #: The two judges a check can ask. The editor reviews drafts; the grader grades case reports.
@@ -97,6 +103,37 @@ def graded_cases(records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return _in_case_order([
         {"source": record["source"], "draft": None} for record in records if "error" not in record
     ])
+
+
+def pick_cases(
+    targets: list[dict[str, Any]], wanted: Sequence[str], in_batch: Sequence[str]
+) -> list[dict[str, Any]]:
+    """Keep only the targets of the cases asked for, by number (``"13"``) or full name.
+
+    Args:
+        targets: What the judge could be asked about, from ``last_drafts`` or ``graded_cases``.
+        wanted: The cases asked for on the command line.
+        in_batch: Every source with a record in the batch, to tell "not in the batch" apart
+            from "in it, with nothing to check".
+
+    Raises:
+        ValueError: A case with no record in the batch, or one whose record gives this judge
+            nothing to check (it errored, or for the editor, it never reached a review).
+    """
+    def is_case(source: str, item: str) -> bool:
+        return case_number(source) == int(item) if item.isdigit() else source == item
+
+    picked: list[dict[str, Any]] = []
+    for item in wanted:
+        if not any(is_case(source, item) for source in in_batch):
+            raise ValueError(f"case {item} has no record in the batch: not added, or not run yet")
+        found = [target for target in targets if is_case(target["source"], item)]
+        if not found:
+            raise ValueError(
+                f"case {item} has nothing to check: it errored, or never reached a review"
+            )
+        picked += [target for target in found if target not in picked]
+    return _in_case_order(picked)
 
 
 def review_name(source: str, draft: int | None, repeat: int) -> str:
@@ -169,10 +206,16 @@ def load_check(check_dir: Path) -> list[dict[str, Any]]:
     return [chosen[key] for key in sorted(chosen)]
 
 
+def _usage(out: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The answer's token counts, stored as a batch record stores them."""
+    return [call.model_dump(mode="json") for call in out.get("usage", [])]
+
+
 def _verdict_fields(out: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
     """What an editor answer adds to its record, and a one-line summary for the log."""
     verdict = out["verdicts"][0]
-    return {"verdict": verdict.model_dump(mode="json")}, f"{len(verdict.concerns)} concern(s)"
+    fields = {"verdict": verdict.model_dump(mode="json"), "usage": _usage(out)}
+    return fields, f"{len(verdict.concerns)} concern(s)"
 
 
 def _grading_fields(out: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
@@ -184,7 +227,8 @@ def _grading_fields(out: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
         grading.transparency_score,
         grading.images_usefulness_score,
     ]
-    return {"grading": grading.model_dump(mode="json")}, f"scores {scores}"
+    fields = {"grading": grading.model_dump(mode="json"), "usage": _usage(out)}
+    return fields, f"scores {scores}"
 
 
 def run_check(
@@ -299,6 +343,12 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="check the grader on the batch's case reports (step 4), not the editor (step 3)",
     )
+    parser.add_argument(
+        "--cases",
+        nargs="+",
+        metavar="CASE",
+        help="only these cases, by number or full name (new checks only; default: every case)",
+    )
     parser.add_argument("--resume", metavar="CHECK", help="resume this check instead")
     parser.add_argument(
         "--repeats",
@@ -312,6 +362,20 @@ def _parser() -> argparse.ArgumentParser:
         "--runs-dir", type=Path, default=DEFAULT_RUNS_DIR, help="where batches live (runs/)"
     )
     return parser
+
+
+def _new_targets(
+    args: argparse.Namespace, parser: argparse.ArgumentParser, judge: str, batch_dir: Path
+) -> list[dict[str, Any]]:
+    """What a new check asks about: every eligible case in the batch, or the ``--cases`` named."""
+    records = load_batch(batch_dir) if batch_dir.is_dir() else []
+    targets = graded_cases(records) if judge == GRADER else last_drafts(records)
+    if not args.cases:
+        return targets
+    try:
+        return pick_cases(targets, args.cases, [record["source"] for record in records])
+    except ValueError as error:
+        parser.error(str(error))
 
 
 def _plan(
@@ -330,8 +394,7 @@ def _plan(
         check_dir = None
         judge = GRADER if args.grader else EDITOR
         batch_dir = _folder(args.batch, args.runs_dir)
-        records = load_batch(batch_dir) if batch_dir.is_dir() else []
-        targets = graded_cases(records) if judge == GRADER else last_drafts(records)
+        targets = _new_targets(args, parser, judge, batch_dir)
         repeats = args.repeats or DEFAULT_REPEATS
     if not (batch_dir / MANIFEST_NAME).is_file():
         parser.error(f"no batch at {batch_dir} (no {MANIFEST_NAME})")
@@ -365,8 +428,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if bool(args.batch) == bool(args.resume):
         parser.error("name a batch to start a check, or --resume a check; not both")
-    if args.resume and (args.repeats is not None or args.grader):
-        parser.error("a resume keeps the check's judge and repeats; give neither")
+    if args.resume and (args.repeats is not None or args.grader or args.cases):
+        parser.error("a resume keeps the check's judge, cases and repeats; give none of them")
     if args.repeats is not None and args.repeats < 1:
         parser.error("--repeats must be at least 1")
 

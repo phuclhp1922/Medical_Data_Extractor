@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "medical-vlm-curator"
 version = "0.1.0"
-description = "Curates medical visual-reasoning data from case reports with a calibrated LLM judge."
+description = "Curates medical visual-reasoning data from case reports with an LLM grader, extractor and editor loop."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -44,7 +44,7 @@ dev = [
 # NOTE: the PDF -> markdown extraction stage is deliberately NOT declared here.
 # The golden corpus was produced with mineru==2.5.4 (recorded in each case's
 # _middle.json as _version_name). That stage is reproducibility documentation,
-# not capability - it is deferred until after calibration. See PLAN.md.
+# not capability - it is deferred until after calibration. See docs/PLAN.md.
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -53,7 +53,7 @@ where = ["src"]
 line-length = 100
 target-version = "py311"
 # Archived prototype notebooks are a historical record, kept verbatim as evidence
-# for the findings in PLAN.md. Linting them is noise (151 findings, none in src/),
+# for the findings in docs/PLAN.md. Linting them is noise (151 findings, none in src/),
 # and reformatting them would destroy their value as a record.
 extend-exclude = ["notebooks/archive"]
 

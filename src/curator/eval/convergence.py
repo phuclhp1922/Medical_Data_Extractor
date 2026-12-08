@@ -1,6 +1,6 @@
 """Is the loop converging, or moving the goalposts? Two counts over consecutive reviews.
 
-Phase 2 step 2 (PLAN.md; D34). Concerns in consecutive reviews of one case are matched by
+Phase 2 step 2 (docs/PLAN.md; D34). Concerns in consecutive reviews of one case are matched by
 ``section`` alone: free, exact and repeatable, but coarse. DIAGNOSTIC_REASONING is flagged in
 nearly every review of every stuck case, so a section match there cannot tell the same complaint
 from a new one in the same place. Report the repeated share as an upper bound, and say so.

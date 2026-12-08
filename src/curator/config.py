@@ -44,7 +44,7 @@ DEFAULT_CORPUS_DIR = Path("extracted_data")
 # NOTE: the model ids are YOUR decision, not mine, and they are Phase 2 material.
 # `gpt-4o-mini` is a placeholder that certainly exists; check for a current id before the
 # first real run. JUDGE_MODEL is deliberately left empty because .env.example requires it to
-# be a *different model family* from CURATOR_MODEL - self-enhancement bias, PLAN.md section
+# be a *different model family* from CURATOR_MODEL - self-enhancement bias, docs/PLAN.md section
 # 2.6 - and there is no sane cross-family default to pick on your behalf.
 DEFAULT_CURATOR_MODEL = "gpt-4o-mini"
 DEFAULT_JUDGE_MODEL = ""

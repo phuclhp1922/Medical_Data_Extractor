@@ -2,7 +2,7 @@
 
 The cap only acts when a case would go past it. Until then every routing decision is the same,
 so the first ``k + 1`` drafts of a run at cap 4 are a run at cap ``k``, and one run holds the
-curve for every lower cap (PLAN.md, Phase 2 step 1; D33). Higher caps are unknown, not zero: a
+curve for every lower cap (docs/PLAN.md, Phase 2 step 1; D33). Higher caps are unknown, not zero: a
 case that hit cap 4 has no fifth refine to read.
 """
 

@@ -7,7 +7,7 @@ flags are sent back to the extractor for refinement.
 Landed from ``notebooks/archive/03_curation_loop_langgraph.ipynb`` cell 14, then split and
 repaired (T2 steps 2, 4 and 5).
 
-**This module fixes PLAN.md section 2.2.** The notebook's editor prompt announced "here is the
+**This module fixes docs/PLAN.md section 2.2.** The notebook's editor prompt announced "here is the
 original guideline the draft was produced in accordance with" and then interpolated whatever
 the caller passed -- and ``review_case`` passed ``""``. Every audit the notebook ever ran
 judged compliance against an empty rulebook. ``RULES`` below splices in :data:`extractor.RULES`

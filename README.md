@@ -38,6 +38,18 @@ on gpt-5.5.
 | **Curation** | grade → extract → review → refine, one record per case | [`graph.py`](src/curator/graph.py), [`nodes.py`](src/curator/nodes.py), [`run.py`](src/curator/run.py) |
 | **Evaluation** | what the refine loop does: retry budget, convergence, self-consistency | [`eval/`](src/curator/eval/), [`selfcheck.py`](src/curator/selfcheck.py) |
 
+## What is adapted, and what is added
+
+| | MedCaseReasoning (Wu et al., 2025) | This project |
+|---|---|---|
+| **Source** | open-access PubMed Central case reports: 98,994 in, 14,489 cases out | 93 case reports from one textbook, which is copyrighted and not redistributed |
+| **Grading** | o4-mini scores each report on five clinician-written criteria | the same criteria, plus a sixth, usefulness of the images; "not a case report" is an explicit answer rather than `NA` scores |
+| **Extraction** | case prompt, numbered reasons quoting the article, final diagnosis | the same, plus an image finding and a prose reasoning narrative, validated against a schema |
+| **Figures** | none: imaging is summarised from the text | each case's figures are resolved and labelled, and sent to all three models |
+| **Checking** | a separate model checks each case against a five-part checklist and flags faults from a fixed list | the same checklist, but each concern names its section and explains itself in free text |
+| **A flagged case** | removed | sent back to the extractor with the concerns, up to 4 times; a case still flagged is recorded as `hit_max_refines` |
+| **Validation** | four physicians reviewed 100 final cases (98% free of invented details, 92% with a faithful, inferable diagnosis, 93% with faithful reasoning) | no clinician review yet; the study [below](#results-so-far-first-10-of-93-cases) measures what the refine loop does |
+
 ## Results so far (first 10 of 93 cases)
 
 Ten cases is a small sample, so read these as early numbers. Everything below is printed by
@@ -83,8 +95,10 @@ nothing changed in between.
 
 **Limitations.**
 - n = 10 so far.
-- All three roles run on OpenAI models, so a judge preferring its own vendor's writing can't be
-  ruled out.
+- No clinician has reviewed this pipeline's output. The paper's physician review covers its own
+  pipeline; the models and the corpus here differ, so that result does not transfer.
+- The paper checks its cases with another vendor's model (gemini-2.5-pro). Here all three roles
+  run on OpenAI models, so a judge preferring its own vendor's writing can't be ruled out.
 - The judges are not yet calibrated against human labels; that is deferred.
 - The notebook prototype in [`notebooks/archive/`](notebooks/archive/) reported 51 teaching
   cases. That number is not comparable: its editor approved every draft, and its refine step
@@ -113,7 +127,8 @@ travel with it.
 **The source corpus is copyrighted and is not distributed here.** It derives from *Clinical
 Cases in Tropical Medicine* (Elsevier, 2022). This repository contains code only. It does not
 contain — and `.gitignore` actively blocks — case report PDFs, extracted text, extracted
-figures, generated teaching cases, run records, or human labels that quote source text.
+figures, generated teaching cases, run records, or human labels that quote source text. Where
+the data comes from, how it was extracted and what may be done with it: [`DATASHEET.md`](DATASHEET.md).
 
 ## Setup
 

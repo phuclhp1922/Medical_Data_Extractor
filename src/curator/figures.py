@@ -122,11 +122,25 @@ def chapter_of(path: Path) -> int:
 
 
 def resolve_case(case_dir: Path) -> list[Figure]:
-    """Resolve a case directory into its constituent parts.
+    """List the figures of one case, in the order they appear in the case.
 
-    This function would typically read metadata and other relevant information from the case
-    directory. For the purpose of this example, it returns a placeholder list of Figure
-    objects."""
+    Reads MinerU's ``{case_dir}/auto/*_content_list.json`` and keeps the blocks whose ``type`` is
+    ``"image"``. MinerU writes one content list per case; if there were several, the first one
+    found is read. Each image is labelled by its position: the nth image of chapter 24 is
+    ``Fig. 24.n``. The caption is then checked against that label (``caption_label``), so a
+    figure whose caption names a different number shows up as ``disagrees``.
+
+    Args:
+        case_dir (Path): One case's MinerU output directory, named with its chapter number
+            first, e.g. ``24---A-14-Year-Old-Boy-from-Tanzania``.
+
+    Returns:
+        list[Figure]: One per image, in document order. Empty for a case with no images.
+
+    Raises:
+        CorpusError: If the directory name does not start with a chapter number, or the case
+            has no ``_content_list.json``.
+    """
     content_dir = Path(f"{case_dir}/auto")
     chapter = chapter_of(case_dir)
     files = list(content_dir.glob("*_content_list.json"))
@@ -156,10 +170,20 @@ def resolve_case(case_dir: Path) -> list[Figure]:
 
 
 def resolve_corpus() -> dict[str, list[Figure]]:
-    """Resolve the entire corpus into a structured format.
+    """List the figures of every case in the corpus.
 
-    This function would typically iterate over all case directories in the corpus root,
-    resolving each one and aggregating the results. It returns a dictionary."""
+    Runs :func:`resolve_case` on each subdirectory of :func:`corpus_root`, in chapter order
+    (case 2 before case 10, not after it as a plain name sort would put it). Any case that
+    fails stops the whole call: there is no partial result.
+
+    Returns:
+        dict[str, list[Figure]]: Case directory name to that case's figures, in chapter order.
+            A case with no images maps to an empty list.
+
+    Raises:
+        CorpusError: If a subdirectory name does not start with a chapter number, or a case has
+            no ``_content_list.json``.
+    """
     corpus_dir = corpus_root()
     resolved = {}
 

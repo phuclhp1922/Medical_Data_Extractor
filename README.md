@@ -2,11 +2,11 @@
 
 Curates medical visual-reasoning training data from published case reports, using a LangGraph pipeline with an LLM grader, extractor and editor. Each case report becomes a teaching case — *case prompt → diagnostic reasoning → final diagnosis* — with its relevant figures attached. The flow is improvised from [MedCaseReasoning](https://arxiv.org/abs/2505.11733) (Wu et al., 2025); see [Source and attribution](#source-and-attribution).
 
-> **Status: working pipeline, study in progress.** `src/curator/` runs every case through
-> grading, extraction and the editor's refine loop, and records each one. The study of that
-> loop has run on the **first 10 of the 93** case reports so far; the
-> [results](#results-so-far-first-10-of-93-cases) are for those 10 and will be updated as the
-> rest are run.
+> **Status: working pipeline; first study finished.** `src/curator/` runs every case through
+> grading, extraction and the editor's refine loop, and records each one. Four batches on the
+> **first 21 case reports** (20 cases: the corpus has no case 18) tested the loop, a second
+> editor model and a rewrite of the checklist, and self-checks asked the editor to review the
+> same drafts again. The [results](#results) cover those cases; the other 73 have not been run.
 
 ---
 
@@ -16,7 +16,8 @@ Curates medical visual-reasoning training data from published case reports, usin
 flowchart LR
     PDF[Case report PDF] -->|MinerU 2.5.4| MD[Markdown + figures]
     MD --> FIG[Figure resolver]
-    FIG --> G{Grader}
+    FIG -->|no figures| SK[skipped, not run]
+    FIG -->|figures| G{Grader}
     G -->|not a case report| NC[not_case]
     G -->|below the gate| LS[low_score]
     G -->|passes| EX[Extractor]
@@ -26,11 +27,12 @@ flowchart LR
     ED -->|clean| OUT["passed (teaching case)"]
 ```
 
-Every case ends in exactly one of these four states and leaves a JSON record: its drafts, the
-editor's verdicts, the grading, the token usage of each call, the settings, the prompt
-fingerprints and the commit. A case whose run fails gets an error record instead, saying what
-failed and where, and the batch carries on. The grader and extractor run on gpt-4.1, the editor
-on gpt-5.5.
+Every case that runs ends in exactly one of these four states and leaves a JSON record: its
+drafts, the editor's verdicts, the grading, the token usage of each call, the settings, the
+prompt fingerprints and the commit. A case whose run fails gets an error record instead, saying
+what failed and where, and the batch carries on. Cases with no figures (12 of the 93) are
+skipped before grading: this is a dataset of image cases, and the grading rubric has no rule for
+a case without images. The grader and extractor run on gpt-4.1, the editor on gpt-5.5.
 
 | Stage | Does | Where it lives |
 |---|---|---|
@@ -45,64 +47,188 @@ on gpt-5.5.
 | **Source** | open-access PubMed Central case reports: 98,994 in, 14,489 cases out | 93 case reports from one textbook, which is copyrighted and not redistributed |
 | **Grading** | o4-mini scores each report on five clinician-written criteria | the same criteria, plus a sixth, usefulness of the images; "not a case report" is an explicit answer rather than `NA` scores |
 | **Extraction** | case prompt, numbered reasons quoting the article, final diagnosis | the same, plus an image finding and a prose reasoning narrative, validated against a schema |
-| **Figures** | none: imaging is summarised from the text | each case's figures are resolved and labelled, and sent to all three models |
-| **Checking** | a separate model checks each case against a five-part checklist and flags faults from a fixed list | the same checklist, but each concern names its section and explains itself in free text |
+| **Figures** | none: imaging is summarised from the text | each case's figures are resolved and labelled, and sent to all three models; cases without figures are skipped |
+| **Checking** | a separate model checks each case once against a five-part checklist and flags faults from a fixed list | the paper's audit prompt and checklist, nearly word for word, on gpt-5.5; each concern names its section and explains itself. Four rules were later rewritten where the checklist contradicts itself ([finding 3](#results)) |
 | **A flagged case** | removed | sent back to the extractor with the concerns, up to 4 times; a case still flagged is recorded as `hit_max_refines` |
-| **Validation** | four physicians reviewed 100 final cases (98% free of invented details, 92% with a faithful, inferable diagnosis, 93% with faithful reasoning) | no clinician review yet; the study [below](#results-so-far-first-10-of-93-cases) measures what the refine loop does |
+| **Validation** | four physicians reviewed 100 final cases (98% free of invented details, 92% with a faithful, inferable diagnosis, 93% with faithful reasoning) | no clinician review yet; the study [below](#results) measures what the refine loop does |
 
-## Results so far (first 10 of 93 cases)
+## Results
 
-Ten cases is a small sample, so read these as early numbers. Everything below is printed by
-`python -m curator.eval.report` from the run's records.
+Four batches ran on overlapping cases. The pilot is the baseline. The next two each changed one
+part of the setup, and the fourth made both changes at once. Every number below comes from the
+run records, most of it as printed by `python -m curator.eval.report`. With 20 cases this is a
+pilot study: read the numbers as directions, not rates.
 
-**Funnel.** All 10 passed grading. 4 came out as teaching cases; 6 were still flagged by the
-editor after the 4th refine and stopped there. No errors.
+| Batch | Editor | Prompts | Reached the loop | Passed | Held up on re-review |
+|---|---|---|---|---|---|
+| Pilot | gpt-5.5 | as adapted from the paper | 17 of 19 | 9 | 6 |
+| Editor swap | gpt-5.4 on Azure OpenAI | the same | 13 of 20 | 0 | – |
+| Checklist rewrite | gpt-5.5 | four rules rewritten | 15 of 16 | 5 | 4 |
+| Both changes | gpt-5.4 on Azure OpenAI | four rules rewritten | 12 of 12 | 2 | 0 |
 
-**What the refine loop buys.** Up to the moment a cap would stop a case, every decision is the
-same, so one run at a cap of 4 refines also contains the runs at caps 0 to 3.
+Cases that did not reach the loop stopped at grading (2, 3 and 1 of them), except four in the
+editor swap, which Azure refused to run (finding 5). The checklist rewrite skipped the three
+cases without figures. The fourth batch ran only the 12 cases with figures that had reached the
+loop in the editor swap. Eleven cases ran under all four setups. A pass held up if the editor,
+asked about the same final draft 5 more times, called it clean at least 3 times (finding 4).
+
+### 1. No first draft passes: under the paper's own rule, this pipeline keeps nothing
+
+The paper removes every case its checker flags, after a single check, and kept about 75% of
+them (19,428 → 14,489). This pipeline uses the same checklist, and none of its 57 first drafts,
+across all four batches, came back clean; the median was 3 concerns. Every pass came from the
+refine loop. In the pilot:
 
 | refines allowed | passed | calls | calls per pass |
 |---|---|---|---|
-| 0 | 0 of 10 | 30 | – |
-| 1 | 1 of 10 | 50 | 50.0 |
-| 2 | 3 of 10 | 68 | 22.7 |
-| 3 | 4 of 10 | 82 | 20.5 |
-| 4 | 4 of 10 | 94 | 23.5 |
+| 0 | 0 of 17 | 53 | – |
+| 1 | 4 of 17 | 87 | 21.8 |
+| 2 | 7 of 17 | 113 | 16.1 |
+| 3 | 8 of 17 | 133 | 16.6 |
+| 4 | 9 of 17 | 151 | 16.8 |
 
-No case passed on its first draft: all 4 passes came from the loop. The 4th refine cost 12 calls
-and passed nothing more.
+Up to the moment a cap would stop a case, every decision is the same, so one run at a cap of 4
+also contains the runs at caps 0 to 3. The calls include grading all 19 cases. Of the 9 passes,
+6 held up on re-review (finding 4): about 25 calls per pass that holds, before counting the
+re-reviews themselves.
 
-**Is the loop converging?** Over 32 review-to-review steps, the number of concerns fell 17
-times, held 5 and rose 10. Diagnostic reasoning is the sticking point: of the 37 concerns about
-it raised after a first review, 36 came where the review before had already flagged it (an
-upper bound on repetition, since concerns are matched by section alone). A hand check of two stuck cases found the editor asking
-to undo fixes it had requested one pass earlier, and going back and forth on whether the
-reasoning may rule out other diagnoses, which two prompt rules forbid. That is a lead from two
-cases, not yet a result.
+**Is the loop converging?** Over 49 review-to-review steps in the pilot, the number of concerns
+fell 27 times, held 10 and rose 12. Diagnostic reasoning is the sticking point: of the 51
+concerns about it raised after a first review, 50 came where the review before had already
+flagged it (an upper bound on repetition, since concerns are matched by section alone). A hand
+check of two stuck cases found the editor asking to undo fixes it had requested one pass earlier.
 
-**Do the judges agree with themselves?** Each judge was asked the same question 5 times, with
-nothing changed in between.
+### 2. The editor model decides the outcome
 
-- **Editor:** on 5 of the 10 final drafts, the verdict split between clean and flagged. Two of
-  the six drafts the run gave up on came back clean 2 times in 5, so part of "passed" versus
-  "stuck" above is chance.
+Twelve cases reached the loop in both the pilot and the editor swap, under the same prompts.
+gpt-5.5 passed 6 of them and gpt-5.4 passed none. All six disagreements go the same way (exact
+sign test, p ≈ 0.03), and none of gpt-5.4's 65 reviews was clean. The fourth batch repeated the
+comparison under the rewritten prompts. Passes on the 11 cases that ran under all four setups:
+
+| Editor | Original prompts | Rewritten prompts |
+|---|---|---|
+| gpt-5.5 | 5 | 4 |
+| gpt-5.4 | 0 | 2 |
+
+Case by case, gpt-5.5 did better on 5 of the 11 and gpt-5.4 on none. Counting only passes that
+held up when the same draft was reviewed again (finding 4), the table reads 3 and 4 for gpt-5.5,
+and 0 and 0 for gpt-5.4.
+
+The swap was made for cost, not quality, and it decided the result. It also changed the provider
+and set a reasoning effort (left at its default, gpt-5.4 did not reason at all), so what was
+compared is two editor setups, not two models alone. At medium effort gpt-5.4 used about twice
+the reasoning tokens per review that gpt-5.5 did (about 2,300–2,600 against 1,100–1,200), so it
+is not stricter for lack of thinking. Stricter does not mean right: without human labels, it is
+open which editor is correct.
+
+### 3. The checklist contradicts itself, and fixing it did not raise the pass rate
+
+Three rules pull against each other: the case prompt must not reveal the diagnosis, the
+diagnosis must be deducible without a test the case prompt leaves out, and the diagnosis must be
+a single name. In tropical medicine the diagnosis usually rests on a confirmatory test, such as a
+blood film or a biopsy, so satisfying one rule breaks another. The extractor escaped by hedging
+the diagnosis name, and the editor then flagged the name: one case's diagnosis ran to 2, 8, 4, 2
+and 15 words over its five drafts. The reasoning rules clash too. Each point must quote the
+article but use only what the case prompt shows, and the prototype's "discuss only the final
+diagnosis" reverses the paper's "include every alternative diagnosis".
+
+The rewrite made the figures a case prompt cites count as evidence (judged by the image, not its
+caption), said a deducibility problem is fixed in the case prompt and never in the name, took
+quotes from the case presentation, and counted ruling out look-alikes as reasoning. The rewrite
+did not help:
+
+- On the 15 cases both gpt-5.5 batches ran, passes went from 7 to 5, and concerns per review
+  rose from 2.59 to 2.84. Counting only passes that held up on re-review (finding 4), it is 4
+  and 4.
+- On gpt-5.4, 0 passes of 12 became 2, but neither pass held up on re-review (finding 4).
+- Across the 11 cases run under all four setups, two cases did better with the rewrite and two
+  worse.
+- The rule against hedged names did not take. On those 11 cases, concerns about the final
+  diagnosis per review stayed level (0.41 and 0.39 on gpt-5.5, 0.64 and 0.65 on gpt-5.4), and
+  three final drafts still ended on a diagnosis name of 7 to 14 words.
+
+These contradictions are in the paper's own audit prompt, and its own published example shows
+how loosely its checker applied them. In Table 8 the case prompt stops at a core-needle biopsy
+showing ductal carcinoma in situ, yet the final diagnosis is sebaceous carcinoma and the
+reasoning cites a PAS stain: both rest on later pathology the case prompt never shows. A strict
+reading of the checklist would flag that case twice; gpt-5.5 reads it strictly. On this point
+the rewrite's quote rule moved this pipeline further from the paper, not closer.
+
+### 4. A flag is reproducible; a pass often is not
+
+Each judge was asked the same question 5 times, with nothing changed in between. The editor
+re-reviewed the final draft of every case (the one whose verdict ended it) in three batches: the
+pilot, the checklist rewrite and the fourth batch, 44 drafts in all. The editor swap was not
+re-checked, since none of its 65 reviews had been clean. The grader re-graded the pilot's first
+10 cases.
+
+| Final drafts the batch... | Editor | Drafts | Clean re-reviews | Clean at least 3 times in 5 |
+|---|---|---|---|---|
+| gave up on | gpt-5.5 | 18 | 5 of 90 | 0 |
+| gave up on | gpt-5.4 | 10 | 1 of 50 | 0 |
+| passed | gpt-5.5 | 14 | 46 of 70 | 10 |
+| passed | gpt-5.4 | 2 | 2 of 10 | 0 |
+
+- **Editor:** a flag is stable. Of the 28 drafts the runs gave up on, 24 were flagged all 5
+  times, and none came back clean in a majority. A pass is not. Of the 16 passed drafts, 6 came
+  back clean fewer than 3 times in 5, and two never came back clean at all. The loop stops
+  at the first clean review, so it keeps lucky draws. A majority of 5 reviews would cut the
+  pilot's 9 passes to 6, the rewrite's 5 to 4 and the fourth batch's 2 to none. Each editor
+  re-reviewed its own batch's drafts, so this measures how steady each editor is, not how they
+  would judge the same draft.
 - **Grader:** at the run's own gate (every score ≥ 3), 9 of 10 cases got the same pass/fail all
-  5 times. The exception is the only case with no figures. The rubric scores "usefulness of
-  images" but says nothing about a case without any, and the score ranged from 1 to 4. 12 of the
-  93 cases have no figures.
+  5 times. The exception was the only case with no figures: the rubric scores "usefulness of
+  images" but says nothing about a case without any, and the score ranged from 1 to 4. In the
+  editor swap the same grader gave it 2, and it stopped at grading. That is why cases without
+  figures are now skipped.
 
-**Cost.** 94 calls for the 10 cases: 555k input tokens (172k of them cached) and 112k output.
+### 5. A managed cloud's filter refused medical images
 
-**Limitations.**
-- n = 10 so far.
+Azure OpenAI refused the editor's first review of 4 of 20 cases ("Image processing blocked"),
+so those cases never ran. The same images went through OpenAI's own API without a problem. A
+filter that drops some medical images, probably the most graphic ones, biases a dataset built
+around images.
+
+### Cost
+
+| Batch | Calls | Tokens in (cached) / out | Cost |
+|---|---|---|---|
+| Pilot | 151 | 887k (264k) / 176k | $5.19–6.34 |
+| Editor swap | 146 | 881k (314k) / 252k | $4.40–5.15 |
+| Checklist rewrite | 140 | 884k (265k) / 171k | $5.23–6.36 |
+| Both changes | 124 | 804k (276k) / 237k | $4.16–4.83 |
+| Editor self-check, gpt-5.4 | 60 | 426k (361k) / 169k | $2.71–3.61 |
+| Editor self-checks, gpt-5.5 (three) | 110 | 742k (558k) / 137k | $5.03–7.81 |
+
+Estimated from the recorded tokens, per million tokens in / out: gpt-4.1 at $2 / $8, gpt-5.5 at
+$5 / $30 and gpt-5.4 at $2.50 / $15. The low end prices cached input at zero, the high end at
+the full input price. Failed calls are not recorded (about $0.20 in the editor swap). The first
+two self-checks (the editor on the pilot's cases 1–10, and the grader) ran before tokens were
+recorded, so they are not listed.
+
+### Limitations
+
+- n = 20 cases, from one textbook in one specialty.
 - No clinician has reviewed this pipeline's output. The paper's physician review covers its own
   pipeline; the models and the corpus here differ, so that result does not transfer.
-- The paper checks its cases with another vendor's model (gemini-2.5-pro). Here all three roles
-  run on OpenAI models, so a judge preferring its own vendor's writing can't be ruled out.
-- The judges are not yet calibrated against human labels; that is deferred.
+- Every judge here is an OpenAI model, so a judge preferring its own vendor's writing can't be
+  ruled out. The paper's checker came from another vendor (gemini-2.5-pro), and findings 1 to 3
+  suggest the checker matters more than the rules. That was not tested here.
+- The judges are not calibrated against human labels.
+- The topics of the editor's concerns (finding 3) were sorted by keyword over its explanations,
+  plus a hand check of a few cases. That classification is rough.
 - The notebook prototype in [`notebooks/archive/`](notebooks/archive/) reported 51 teaching
   cases. That number is not comparable: its editor approved every draft, and its refine step
   never saw the figures.
+
+### What would come next
+
+- Run the paper's checker, gemini-2.5-pro, as the editor on the drafts already made. If it
+  passes most first drafts, the checker explains the gap with the paper.
+- A pass rule that does not hinge on one noisy review, such as a majority over several reviews
+  (finding 4 tests it on final drafts only).
+- Clinician review of the cases that passed.
+- The other 73 cases.
 
 ## Example output
 
@@ -192,7 +318,8 @@ python -m curator.eval.report <batch or check>        # print the results tables
 **Runs cost money.** Each case makes at most `1 + 2 × (max_refines + 1)` model calls (11 at a
 cap of 4), and each self-check answer one call. Every run prints its call ceiling before
 anything is sent, and a batch refuses to resume under a changed model setting or prompt, so one
-batch is always one experiment.
+batch is always one experiment. Cases with no figures are skipped, and the run names them before
+it starts.
 
 ### Tests
 
@@ -203,13 +330,15 @@ python -m pytest
 ```
 
 The cassette-replay test, which replays recorded model calls offline, runs only on a machine
-that has the corpus and a recorded cassette, and skips elsewhere.
+that has the corpus and a recorded cassette, and skips elsewhere. It matches each request byte
+for byte, so after any prompt edit it fails until the cassette is re-recorded with
+`python -m tests.test_replay` (5 model calls).
 
 ## Layout
 
 ```
 src/curator/
-  config.py         settings, models and grading thresholds
+  config.py         settings, models, grading thresholds, the editor's reasoning effort
   schemas.py        structured outputs: grading, draft, editor verdict
   state.py          what one case carries through the graph; its four end states
   graph.py          LangGraph state machine
@@ -221,7 +350,7 @@ src/curator/
   prompts/          grader / extractor / editor prompts, each fingerprinted
   records.py        one JSON record per case; batch manifests
   funnel.py         outcome counts
-  run.py            CLI: run, grow and resume batches
+  run.py            CLI: run, grow and resume batches; skips cases with no figures
   selfcheck.py      CLI: ask a judge the same question several times
   eval/             retry-budget curve, convergence, self-consistency, report
 tests/              unit tests

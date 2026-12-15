@@ -8,8 +8,7 @@ what applies to a small, undistributed corpus.
 
 The pipeline reimplements the curation flow of MedCaseReasoning (Wu et al., 2025) and adds
 figure resolution and an editor → extractor refine loop. The corpus exists to study what that
-loop does (see the [README](README.md#results-so-far-first-10-of-93-cases)), not to release a
-dataset.
+loop does (see the [README](README.md#results)), not to release a dataset.
 
 ## Source
 
@@ -43,9 +42,10 @@ dataset.
   |---|---|---|---|---|---|
   | cases | 12 | 26 | 51 | 3 | 1 |
 
-- The 12 cases without figures are 9, 13, 16, 29, 40, 45, 46, 70, 73, 87, 88 and 91. The
-  grading rubric scores the usefulness of images and has no rule for a case without any, so
-  their grades are less stable (see the README's self-consistency results).
+- The 12 cases without figures are 9, 13, 16, 29, 40, 45, 46, 70, 73, 87, 88 and 91. **They are
+  skipped before grading** ([`run.py`](src/curator/run.py)), so 81 cases are eligible. The
+  grading rubric scores the usefulness of images and has no rule for a case without any, and
+  the batches that did grade such cases gave unstable scores (see the README's finding 4).
 
 ## What the pipeline produces
 

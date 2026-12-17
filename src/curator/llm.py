@@ -172,6 +172,9 @@ class LLM:
             ``None``. Reasoning models reject the parameter outright, so "not sent" has to be
             expressible -- and it is a different request from sending any number, which is why
             this is ``None`` rather than a default value.
+        reasoning_effort (str | None): Sent as ``reasoning={"effort": ...}`` when set; omitted
+            when ``None``, which leaves the provider's default. Only the editor sets it: the
+            curator model is not a reasoning model and rejects the parameter.
     """
 
     model: str
@@ -180,6 +183,7 @@ class LLM:
     api_key_env: str = DEFAULT_API_KEY_ENV
     temperature: float | None = None
     base_url: str | None = None
+    reasoning_effort: str | None = None
 
     def parse(
         self,
@@ -205,8 +209,9 @@ class LLM:
                 Named here rather than left in ``options`` so it can never be sent to the API
                 as a request parameter. See ``parse_structured``.
             **options (Any): Passed through to the request unchanged -- ``max_output_tokens``
-                and so on. Not ``temperature``: that belongs to the ``LLM``, and passing it
-                here as well raises ``TypeError`` rather than silently picking one.
+                and so on. Not ``temperature`` or ``reasoning``: those belong to the ``LLM``,
+                and passing one here as well raises ``TypeError`` rather than silently picking
+                one.
 
         Returns:
             ModelT: The validated answer.
@@ -218,7 +223,13 @@ class LLM:
             openai.APIError: A transport failure that survived ``request_retries`` attempts.
                 Not a curation outcome, so it is not mapped to one.
         """
-        sampling = {} if self.temperature is None else {"temperature": self.temperature}
+        # The role's own request settings. Each is left out entirely when unset, so a role that
+        # sets neither sends exactly the request it sent before these settings existed.
+        sampling: dict[str, Any] = {}
+        if self.temperature is not None:
+            sampling["temperature"] = self.temperature
+        if self.reasoning_effort is not None:
+            sampling["reasoning"] = {"effort": self.reasoning_effort}
         _wait_turn(self.pause_seconds)
         try:
             return parse_structured(

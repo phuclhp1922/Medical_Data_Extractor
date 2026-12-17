@@ -33,6 +33,7 @@ CURATOR_MODEL_ENV = "CURATOR_MODEL"
 JUDGE_MODEL_ENV = "JUDGE_MODEL"
 TEMPERATURE_ENV = "CURATOR_TEMPERATURE"
 JUDGE_TEMPERATURE_ENV = "JUDGE_TEMPERATURE"
+JUDGE_REASONING_EFFORT_ENV = "JUDGE_REASONING_EFFORT"
 MAX_REFINES_ENV = "CURATOR_MAX_REFINES"
 IMAGE_DETAIL_ENV = "CURATOR_IMAGE_DETAIL"
 JUDGE_BASE_URL_ENV = "JUDGE_BASE_URL"
@@ -60,6 +61,13 @@ NO_TEMPERATURE = "none"
 # it from a model that wants it -- and dropping it means the provider's default, which for
 # extraction is far higher than anything chosen here.
 DEFAULT_JUDGE_TEMPERATURE = DEFAULT_TEMPERATURE
+# How hard the editor reasons before it answers: the values the installed SDK accepts for
+# `reasoning.effort` (openai/types/shared/reasoning_effort.py). A model may accept only some of
+# them. Unlike temperature there is no sentinel: blank sends no `reasoning` at all, and "none" is
+# a real value the API understands. Blank leaves it to the provider's default, which differs by
+# model -- gpt-5.5 reasoned on every review, gpt-5.4 did not reason at all (D37) -- so a run
+# should set it.
+REASONING_EFFORT_CHOICES = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 DEFAULT_MAX_REFINES = 3
 # How much fidelity the provider spends on each image. `low` is markedly cheaper per image and is
 # the largest cost lever in a full run: a figure is sent on every extract and every review, so one
@@ -127,6 +135,31 @@ def _image_detail(env: Mapping[str, str]) -> Literal["auto", "low", "high"]:
     return value  # type: ignore[return-value]
 
 
+def _reasoning_effort(env: Mapping[str, str]) -> str | None:
+    """Read the editor's reasoning effort, rejecting anything the API would not understand.
+
+    Validated here for the same reason as the image detail: a typo found by the provider is found
+    after the grading and the first draft of every case have been paid for.
+
+    Args:
+        env (Mapping[str, str]): The environment mapping to read from.
+
+    Returns:
+        str | None: The effort, or ``None`` when blank, which sends no ``reasoning`` at all.
+
+    Raises:
+        ValueError: The value is not one the API accepts.
+    """
+    value = env.get(JUDGE_REASONING_EFFORT_ENV, "").strip().lower()
+    if not value:
+        return None
+    if value not in REASONING_EFFORT_CHOICES:
+        raise ValueError(
+            f"{JUDGE_REASONING_EFFORT_ENV}={value!r} is not one of {list(REASONING_EFFORT_CHOICES)}"
+        )
+    return value
+
+
 def corpus_dir_from_env(env: Mapping[str, str] | None = None) -> Path:
     """Return the corpus root directory.
 
@@ -191,6 +224,9 @@ class Configuration:
     temperature: float | None
     #: The editor's own, because it is a different model with different rules.
     judge_temperature: float | None
+    #: How hard the editor reasons, sent as ``reasoning.effort``; ``None`` sends nothing and
+    #: leaves it to the provider's default. Recorded so a run says what the default hid (D37).
+    judge_reasoning_effort: str | None
     #: Image fidelity hint sent with every figure: ``"auto"``, ``"low"`` or ``"high"``.
     image_detail: Literal["auto", "low", "high"]
     max_refines: int
@@ -223,6 +259,7 @@ class Configuration:
             judge_temperature=_temperature(
                 env, JUDGE_TEMPERATURE_ENV, DEFAULT_JUDGE_TEMPERATURE
             ),
+            judge_reasoning_effort=_reasoning_effort(env),
             max_refines=int(_get(env, MAX_REFINES_ENV, str(DEFAULT_MAX_REFINES))),
             image_detail=_image_detail(env),
             corpus_dir=corpus_dir_from_env(env),

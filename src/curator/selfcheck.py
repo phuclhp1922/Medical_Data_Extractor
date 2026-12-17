@@ -409,8 +409,8 @@ def _print_plan(
     print(f"check   {check_dir if check_dir else '(new)'}")
     print(f"batch   {batch_dir}")
     if judge == EDITOR:
-        print(f"editor  {cfg.judge_model} (t={cfg.judge_temperature}) "
-              f"base_url={cfg.judge_base_url}")
+        print(f"editor  {cfg.judge_model} (t={cfg.judge_temperature}, "
+              f"effort={cfg.judge_reasoning_effort}) base_url={cfg.judge_base_url}")
     else:
         print(f"grader  {cfg.curator_model} (t={cfg.temperature})")
     what = "drafts" if judge == EDITOR else "cases"

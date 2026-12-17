@@ -309,6 +309,7 @@ def review_case(state: CaseState, runtime: Runtime[Configuration]) -> dict:
         pause_seconds=runtime.context.pause_seconds,
         request_retries=runtime.context.request_retries,
         temperature=runtime.context.judge_temperature,
+        reasoning_effort=runtime.context.judge_reasoning_effort,
         api_key_env=JUDGE_API_KEY_ENV,
         base_url=runtime.context.judge_base_url,
     )

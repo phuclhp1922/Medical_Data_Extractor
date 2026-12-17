@@ -23,6 +23,13 @@ section carried section 2.5's contradictory vocabulary and the ``<editor comment
 ``<editor_comments>`` tag mismatch, and T3's schema supersedes it. Its worked example also
 contained ``\family history``, where ``\f`` was a formfeed escape -- the model received a
 control character. Deleting a bug beats fixing it.
+
+**D38 (2026-12-12) changed the checklist** where the batches showed it contradicting itself or
+the extractor's rules. The user chose the fixes; the agent drafted the wording and the user
+accepted it. B and D now agree that a cited figure is case-presentation evidence (judged by the
+image, not its caption). C takes its quotes from the part of the article the case prompt was
+built from, and counts ruling out look-alikes as reasoning. D says a hedged diagnosis label is a
+flag, never a fix -- the loop had been trading a D flag for a label-format flag and back.
 """
 
 from curator.prompts import extractor, fingerprint
@@ -49,14 +56,17 @@ _CHECKLIST = """
         - Contains only information known before the clinicians formed a differential.
         - Images included must relate closely to the case prompt
         - Does not reveal the final diagnosis (there should be room for at least some inference). However, the setting (outbreak, travel, exposure), if it is known when receive the patient, can be included, without naming the disease or the doctor's conclusion.
-        - Provides sufficient data (HPI, vitals, exam ± initial tests) for clinicians to formulate a reasonable differential and get the correct final diagnosis.
+        - Provides sufficient data (HPI, vitals, exam ± initial tests, and the figures it cites) for clinicians to formulate a reasonable differential and get the correct final diagnosis.
+        - Citing a figure that shows the deciding finding, and saying what was done rather than what it showed, does not reveal the diagnosis. Naming or interpreting that finding in the text does.
       C. Diagnostic Reasoning Section
-        - Each numbered entry starts with a summary of the reasoning plus a direct quote from the article.
+        - Each numbered entry starts with a summary of the reasoning plus a direct quote from the part of the article the case prompt was built from (history, examination, early investigations or a cited figure). A quote from the author's later discussion, the confirmatory tests or the diagnosis is a flag.
+        - Ruling out look-alikes with facts from <case_prompt> counts as reasoning toward the final diagnosis, not as discussing other findings.
         - Quotes are verbatim or use ellipses (. . . ) without changing meaning.
         - Paraphrased quotes are okay, as long as they retain the original meaning.
         - Rationales reference only information that already appears in <case_prompt> (not based on new findings, confirmatory tests, or data withheld from students).
       D. Final Diagnosis
-        - Final diagnosis is reasonably deducible from the case-presentation facts. — i.e., the final diagnosis should not depend entirely on some test, imaging, or lab result not given in the case presentation.
+        - Final diagnosis is reasonably deducible from the case-presentation facts and the figures the case prompt cites, judged by what each image shows, not by its caption. — i.e., the final diagnosis should not depend entirely on some test, imaging, or lab result that the case prompt neither states nor cites.
+        - If it is not deducible, the fix belongs in the case prompt. A final diagnosis that is qualified, hedged or longer than a single disease/entity name is itself a flag, never a fix.
       E. No Hallucinations Anywhere
         - Every datum, quote, or diagnosis is found in the case report.
     """

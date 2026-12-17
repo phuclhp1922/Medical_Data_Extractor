@@ -17,7 +17,19 @@ and the two copies had already drifted: the retry used ``*`` bullets where the f
 cannot disagree again.
 
 Deliberate changes from the notebook text, beyond the split: ``<full text>`` is now
-``<full_text>``, matching the grader's tag. Everything else here is the notebook's wording.
+``<full_text>``, matching the grader's tag.
+
+**D38 (2026-12-12) changed four rules** to remove contradictions the batches measured. The
+user chose the fixes; the agent drafted the wording and the user accepted it.
+
+- case_prompt: a figure that shows the deciding finding is cited by what was done, not what it
+  showed, so the image carries the evidence and the text does not give it away.
+- reasoning_points: "only the final diagnosis" now says ruling out look-alikes counts; the
+  quotes come from the part of the article the case prompt was built from. The quote rule
+  changes the format adapted from MedCaseReasoning (top of this docstring).
+- final_diagnosis: a deducibility problem is fixed in the case prompt, never in the label.
+
+Everything else here is the notebook's wording.
 """
 
 from curator.prompts import fingerprint
@@ -59,6 +71,7 @@ RULES = """
     • Present only the facts known when recieve the patient and before a working differential was made: chief complaint, HPI, vitals, physical exam, and early investigations. No future updates or follow-up.
     • Perserve the lab and examination results.
     • Include images' names that related closely with the case, within the text right after the fact ( for example, this patient has some X-ray (Fig 100.100) ). Ensure that those images are necessary for the case prompt.
+    • If a figure shows the finding that settles the diagnosis (for example a blood film, a biopsy or a scan), cite it right after the test it comes from and say what was done, not what it showed (for example, a thin blood film was examined (Fig 100.100)). The image carries that evidence: the text must not name or interpret it, and must never copy a figure's caption.
     • Present the case in the order presented in the case report (e.g., physical labs before imaging, etc.).
     • Omit any wording that directly states or hints at the final diagnosis or the doctor's conclusion, except the setting (outbreak, travel, exposure) known when receive the patient, without naming the disease or the doctor's conclusion.
     • Present this as closely as possible to the style in which the case report is written.
@@ -68,8 +81,9 @@ RULES = """
 
     7. What Goes Inside reasoning_points
     • Numbered list (1., 2., 3., . . . ).
-    • Discuss only about the final diagnosis, not any other findings.
+    • Discuss only the reasoning toward the final diagnosis: the findings that support it, and the findings that rule out the look-alikes it was separated from. Leave out incidental findings that bear on neither.
     • Each entry: concise summary of reason [“direct quote from article”]. You can use ellipses (. . . ) to shorten the quote if there are irrelevant details.
+    • Quote only the part of the article the case prompt was built from (the history, examination, early investigations or a cited figure), and only a fact that also appears in the case prompt. Do not quote the author's later discussion, the confirmatory tests or the diagnosis itself.
     • The basis for the diagnosis and highlight the key factors supporting this conclusion. Use only the information from the case prompt
     • The steps to reach the final diagnosis from the case prompt.
     • Discuss and explain the steps to reach the final diagnosis from the case prompt.
@@ -82,6 +96,7 @@ RULES = """
     • Single disease/entity name (e.g., sarcoidosis).
     • No adjectives, punctuation, or explanatory text.
     • Answer the case prompt.
+    • If the diagnosis cannot be reached from the case prompt, fix the case prompt: add the missing finding known before the differential, or cite the figure that shows it. Never qualify, hedge or lengthen the diagnosis name to make up for it.
 
     OUTPUT TEMPLATE (what each field should look like, the field names come from the response format, and no tags should be written.)
     think
@@ -106,9 +121,9 @@ RULES = """
     [Your case presentation text, faithful to the report and stopping at the breakpoint]
 
     reasoning_points
-    1. reasoning_point_1 | Direct quote from article: "..." | Grounded in image if possible: ...
+    1. reasoning_point_1 | Direct quote from the article's case presentation: "..." | Grounded in image if possible: ...
 
-    2. reasoning_point_2 | Direct quote from article: "..." | Grounded in image if possible: ...
+    2. reasoning_point_2 | Direct quote from the article's case presentation: "..." | Grounded in image if possible: ...
 
     3. ...
 

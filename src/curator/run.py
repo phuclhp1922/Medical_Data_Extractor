@@ -21,7 +21,14 @@ anything is sent.
 A batch is a folder, ``runs/batch-<UTC time>/``, holding ``batch.json`` (the configuration,
 prompt fingerprints, commit and starting list of cases, fixed when the batch is created), an
 ``additions/`` folder if cases were added later, and one record per case. See ``records.py``
-for the record itself. Four behaviours worth knowing, all from D29 and its amendments:
+for the record itself.
+
+**Cases with no figures are skipped before anything runs (D38).** The run prints which ones;
+they are not written into the batch, so they appear in neither its case list nor its funnel.
+A case named on the command line is checked the same way. A plain resume checks nothing, since
+it only finishes cases already in the batch.
+
+Four behaviours worth knowing, all from D29 and its amendments:
 
 - **Every error is recorded, and the batch continues.** A case whose run raises gets an error
   record and the next case starts. That includes setup faults: a bad API key fails every case,
@@ -47,6 +54,7 @@ from typing import Any
 from dotenv import load_dotenv
 
 from curator.config import Configuration
+from curator.figures import CorpusError, resolve_case
 from curator.funnel import funnel
 from curator.graph import build_graph
 from curator.records import (
@@ -115,6 +123,42 @@ def select_sources(available: list[str], wanted: Sequence[str], limit: int | Non
                 raise ValueError(f"no case {item!r} in the corpus")
             chosen.append(matches[0])
     return chosen if limit is None else chosen[:limit]
+
+
+def split_figureless(sources: Sequence[str], corpus_dir: Path) -> tuple[list[str], list[str]]:
+    """Separate the cases that have no figures from the rest (D38).
+
+    This is a dataset of image cases, so a case with no figures is excluded before it is graded:
+    it is never run, never written into a batch, and costs nothing. The grader's image rubric
+    has no rule for a case without images, which is why such cases scored anywhere from 1 to 4.
+
+    A case whose figures cannot be read is kept, not excluded: ``load_case`` will raise the same
+    ``CorpusError`` inside the run, and the batch records it as an error, as it always did.
+
+    Args:
+        sources (Sequence[str]): Case directory names, in run order.
+        corpus_dir (Path): The corpus root the names are relative to.
+
+    Returns:
+        tuple[list[str], list[str]]: The cases to run, then the excluded ones, each in the
+        order given.
+    """
+    kept: list[str] = []
+    figureless: list[str] = []
+    for source in sources:
+        try:
+            has_figures = bool(resolve_case(corpus_dir / source))
+        except CorpusError:
+            has_figures = True
+        (kept if has_figures else figureless).append(source)
+    return kept, figureless
+
+
+def _report_figureless(figureless: Sequence[str]) -> None:
+    """Print the excluded cases by number, or nothing when none were excluded."""
+    if figureless:
+        numbers = ", ".join(str(case_number(source) or source) for source in figureless)
+        print(f"skipped {len(figureless)} case(s) with no figures, not run (D38): {numbers}")
 
 
 # --------------------------------------------------------------------------------------
@@ -328,6 +372,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 wanted = select_sources(list_sources(cfg.corpus_dir), args.cases, None)
             except ValueError as error:
                 parser.error(str(error))
+            wanted, figureless = split_figureless(wanted, cfg.corpus_dir)
+            _report_figureless(figureless)
             added = add_sources(batch_dir, wanted, added_at=datetime.now(UTC))
             print(f"added   {len(added)} new case(s) to the batch"
                   + (f" ({len(wanted) - len(added)} already in it)" if len(added) < len(wanted)
@@ -338,6 +384,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             sources = select_sources(list_sources(cfg.corpus_dir), args.cases, args.limit)
         except ValueError as error:
             parser.error(str(error))
+        sources, figureless = split_figureless(sources, cfg.corpus_dir)
+        _report_figureless(figureless)
+        if not sources:
+            print("Nothing to run: every case asked for has no figures. No batch was created.")
+            return 0
         created_at = datetime.now(UTC)
         batch_dir = args.runs_dir / f"batch-{created_at:%Y%m%dT%H%M%SZ}"
         write_manifest(batch_dir, cfg, sources=sources, created_at=created_at)
@@ -346,7 +397,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"batch   {batch_dir}")
     print(f"cases   {len(sources)}  (already finished: {len(finished_sources(batch_dir))})")
     print(f"curator {cfg.curator_model} (t={cfg.temperature})")
-    print(f"editor  {cfg.judge_model} (t={cfg.judge_temperature}) base_url={cfg.judge_base_url}")
+    print(f"editor  {cfg.judge_model} (t={cfg.judge_temperature}, "
+          f"effort={cfg.judge_reasoning_effort}) base_url={cfg.judge_base_url}")
     print(
         f"cap     max_refines={cfg.max_refines}: at most {calls_per_case} calls per case, "
         f"{calls_per_case * len(sources)} for the batch"
